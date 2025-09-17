@@ -1,0 +1,503 @@
+service: appointment-scheduling
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  profile: ${opt:profile, 'default'}
+  environment:
+    APPOINTMENTS_TABLE: ${self:service}-appointments-${self:provider.stage}
+    PERU_APPOINTMENTS_TABLE: ${self:service}-peru-appointments-${self:provider.stage}
+    CHILE_APPOINTMENTS_TABLE: ${self:service}-chile-appointments-${self:provider.stage}
+    PERU_APPOINTMENTS_QUEUE: ${self:service}-peru-appointments-${self:provider.stage}
+    CHILE_APPOINTMENTS_QUEUE: ${self:service}-chile-appointments-${self:provider.stage}
+    APPOINTMENTS_TOPIC: ${self:service}-appointments-${self:provider.stage}
+    APPOINTMENTS_TOPIC_ARN: !Ref AppointmentsTopic
+    CONFIRMATION_QUEUE: ${self:service}-confirmation-${self:provider.stage}
+    CONFIRMATION_BUS: ${self:service}-confirmation-bus-${self:provider.stage}
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:Query
+        - dynamodb:Scan
+        - dynamodb:GetItem
+        - dynamodb:PutItem
+        - dynamodb:UpdateItem
+        - dynamodb:DeleteItem
+      Resource:
+        - !GetAtt AppointmentsTable.Arn
+        - !GetAtt PeruAppointmentsTable.Arn
+        - !GetAtt ChileAppointmentsTable.Arn
+        - !Sub "${AppointmentsTable.Arn}/index/*"
+        - !Sub "${PeruAppointmentsTable.Arn}/index/*"
+        - !Sub "${ChileAppointmentsTable.Arn}/index/*"
+    - Effect: Allow
+      Action:
+        - sns:Publish
+      Resource:
+        - !Ref AppointmentsTopic
+    - Effect: Allow
+      Action:
+        - sqs:SendMessage
+        - sqs:ReceiveMessage
+        - sqs:DeleteMessage
+        - sqs:GetQueueAttributes
+      Resource:
+        - !GetAtt PeruAppointmentsQueue.Arn
+        - !GetAtt ChileAppointmentsQueue.Arn
+        - !GetAtt ConfirmationQueue.Arn
+    - Effect: Allow
+      Action:
+        - events:PutEvents
+      Resource:
+        - !GetAtt ConfirmationEventBus.Arn
+    - Effect: Allow
+      Action:
+        - rds-data:ExecuteStatement
+      Resource: "*"
+    - Effect: Allow
+      Action:
+        - logs:CreateLogGroup
+        - logs:CreateLogStream
+        - logs:PutLogEvents
+        - logs:DescribeLogStreams
+        - logs:DescribeLogGroups
+      Resource: "*"
+    - Effect: Allow
+      Action:
+        - cloudwatch:PutMetricData
+      Resource: "*"
+
+plugins:
+  - serverless-plugin-typescript
+  - serverless-offline
+
+package:
+  individually: true
+  exclude:
+    - .git/**
+    - .gitignore
+    - .npmignore
+    - '*.test.ts'
+    - test/**
+    - coverage/**
+    - README.md
+    - jest.config.js
+    - tsconfig.json
+
+functions:
+  appointment:
+    handler: src/handlers/appointment.handler
+    events:
+      - http:
+          path: /appointments
+          method: post
+          cors: true
+      - http:
+          path: /appointments/{insuredId}
+          method: get
+          cors: true
+      - sqs:
+          arn: !GetAtt ConfirmationQueue.Arn
+          batchSize: 1
+    environment:
+      LOG_LEVEL: INFO
+    timeout: 30
+    memorySize: 256
+
+  appointmentPeru:
+    handler: src/handlers/appointment-peru.handler
+    events:
+      - sqs:
+          arn: !GetAtt PeruAppointmentsQueue.Arn
+          batchSize: 1
+    environment:
+      LOG_LEVEL: INFO
+    timeout: 30
+    memorySize: 256
+
+  appointmentChile:
+    handler: src/handlers/appointment-chile.handler
+    events:
+      - sqs:
+          arn: !GetAtt ChileAppointmentsQueue.Arn
+          batchSize: 1
+    environment:
+      LOG_LEVEL: INFO
+    timeout: 30
+    memorySize: 256
+
+resources:
+  Resources:
+    AppointmentsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.APPOINTMENTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: InsuredIdIndex
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    PeruAppointmentsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.PERU_APPOINTMENTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: InsuredIdIndex
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    ChileAppointmentsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.CHILE_APPOINTMENTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: InsuredIdIndex
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    AppointmentsTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:provider.environment.APPOINTMENTS_TOPIC}
+
+    PeruAppointmentsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:provider.environment.PERU_APPOINTMENTS_QUEUE}
+
+    ChileAppointmentsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:provider.environment.CHILE_APPOINTMENTS_QUEUE}
+
+    ConfirmationQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:provider.environment.CONFIRMATION_QUEUE}
+
+    ConfirmationEventBus:
+      Type: AWS::Events::EventBus
+      Properties:
+        Name: ${self:provider.environment.CONFIRMATION_BUS}
+
+    # Peru SNS Subscription
+    PeruSnsSubscription:
+      Type: AWS::SNS::Subscription
+      Properties:
+        TopicArn: !Ref AppointmentsTopic
+        Protocol: sqs
+        Endpoint: !GetAtt PeruAppointmentsQueue.Arn
+        FilterPolicy:
+          countryISO:
+            - PE
+        RawMessageDelivery: true
+
+    # Chile SNS Subscription
+    ChileSnsSubscription:
+      Type: AWS::SNS::Subscription
+      Properties:
+        TopicArn: !Ref AppointmentsTopic
+        Protocol: sqs
+        Endpoint: !GetAtt ChileAppointmentsQueue.Arn
+        FilterPolicy:
+          countryISO:
+            - CL
+        RawMessageDelivery: true
+
+    # Permissions for SNS to publish to SQS
+    PeruQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal: '*'
+              Action: sqs:SendMessage
+              Resource: !GetAtt PeruAppointmentsQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentsTopic
+        Queues:
+          - !Ref PeruAppointmentsQueue
+
+    ChileQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal: '*'
+              Action: sqs:SendMessage
+              Resource: !GetAtt ChileAppointmentsQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentsTopic
+        Queues:
+          - !Ref ChileAppointmentsQueue
+
+    # EventBridge Rule for Confirmations
+    ConfirmationRule:
+      Type: AWS::Events::Rule
+      Properties:
+        EventBusName: !Ref ConfirmationEventBus
+        EventPattern:
+          source:
+            - "appointment.confirmation"
+          detail-type:
+            - "AppointmentConfirmed"
+        Targets:
+          - Id: ConfirmationQueue
+            Arn: !GetAtt ConfirmationQueue.Arn
+
+    ConfirmationQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: events.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt ConfirmationQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !GetAtt ConfirmationRule.Arn
+        Queues:
+          - !Ref ConfirmationQueue
+
+    # CloudWatch Log Groups
+    AppointmentLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/lambda/${self:service}-${self:provider.stage}-appointment
+        RetentionInDays: 14
+
+    AppointmentPeruLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/lambda/${self:service}-${self:provider.stage}-appointmentPeru
+        RetentionInDays: 14
+
+    AppointmentChileLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/lambda/${self:service}-${self:provider.stage}-appointmentChile
+        RetentionInDays: 14
+
+    # CloudWatch Alarms
+    AppointmentErrorAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-appointment-errors
+        AlarmDescription: Monitor errors in appointment function
+        MetricName: Errors
+        Namespace: AWS/Lambda
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: FunctionName
+            Value: ${self:service}-${self:provider.stage}-appointment
+        TreatMissingData: notBreaching
+
+    AppointmentDurationAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-appointment-duration
+        AlarmDescription: Monitor high duration in appointment function
+        MetricName: Duration
+        Namespace: AWS/Lambda
+        Statistic: Average
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 25000
+        ComparisonOperator: GreaterThanThreshold
+        Dimensions:
+          - Name: FunctionName
+            Value: ${self:service}-${self:provider.stage}-appointment
+        TreatMissingData: notBreaching
+
+    # DynamoDB Alarms
+    DynamoDBErrorsAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-dynamodb-errors
+        AlarmDescription: Monitor DynamoDB errors
+        MetricName: UserErrors
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    DynamoDBThrottlesAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-dynamodb-throttles
+        AlarmDescription: Monitor DynamoDB throttles
+        MetricName: ThrottledRequests
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    # Peru DynamoDB Alarms
+    PeruDynamoDBErrorsAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-peru-dynamodb-errors
+        AlarmDescription: Monitor Peru DynamoDB errors
+        MetricName: UserErrors
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.PERU_APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    PeruDynamoDBThrottlesAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-peru-dynamodb-throttles
+        AlarmDescription: Monitor Peru DynamoDB throttles
+        MetricName: ThrottledRequests
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.PERU_APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    # Chile DynamoDB Alarms
+    ChileDynamoDBErrorsAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-chile-dynamodb-errors
+        AlarmDescription: Monitor Chile DynamoDB errors
+        MetricName: UserErrors
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.CHILE_APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    ChileDynamoDBThrottlesAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-chile-dynamodb-throttles
+        AlarmDescription: Monitor Chile DynamoDB throttles
+        MetricName: ThrottledRequests
+        Namespace: AWS/DynamoDB
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: TableName
+            Value: ${self:provider.environment.CHILE_APPOINTMENTS_TABLE}
+        TreatMissingData: notBreaching
+
+    # SQS Alarms
+    SQSPeruDeadLetterAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-sqs-peru-visible-messages
+        AlarmDescription: Monitor visible messages in Peru queue
+        MetricName: ApproximateNumberOfVisibleMessages
+        Namespace: AWS/SQS
+        Statistic: Average
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 10
+        ComparisonOperator: GreaterThanThreshold
+        Dimensions:
+          - Name: QueueName
+            Value: ${self:provider.environment.PERU_APPOINTMENTS_QUEUE}
+        TreatMissingData: notBreaching
+
+    SQSChileDeadLetterAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-sqs-chile-visible-messages
+        AlarmDescription: Monitor visible messages in Chile queue
+        MetricName: ApproximateNumberOfVisibleMessages
+        Namespace: AWS/SQS
+        Statistic: Average
+        Period: 300
+        EvaluationPeriods: 2
+        Threshold: 10
+        ComparisonOperator: GreaterThanThreshold
+        Dimensions:
+          - Name: QueueName
+            Value: ${self:provider.environment.CHILE_APPOINTMENTS_QUEUE}
+        TreatMissingData: notBreaching

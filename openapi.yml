@@ -1,0 +1,210 @@
+openapi: 3.0.3
+info:
+  title: Medical Appointment Scheduling API
+  description: |
+    API for scheduling medical appointments for insured patients in Peru and Chile.
+  version: 1.0.0
+  contact:
+    name: Medical Insurance App Team
+servers:
+  - url: https://{stage}.medical-appointments.api/
+    variables:
+      stage:
+        default: dev
+        enum:
+          - dev
+          - staging
+          - prod
+        description: API deployment environment
+paths:
+  /appointments:
+    post:
+      summary: Schedule a new appointment
+      description: |
+        Creates a new appointment scheduling request. The request will be processed
+        asynchronously based on the country. Returns a confirmation with a pending status.
+      tags:
+        - Appointments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppointmentRequest'
+      responses:
+        '201':
+          description: Appointment scheduling initiated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /appointments/{insuredId}:
+    get:
+      summary: Get appointments for an insured
+      description: |
+        Retrieves all appointments for a specific insured ID, including status information.
+      tags:
+        - Appointments
+      parameters:
+        - name: insuredId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{5}$'
+          description: 5-digit ID of the insured
+      responses:
+        '200':
+          description: List of appointments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentsListResponse'
+        '400':
+          description: Invalid insured ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    AppointmentRequest:
+      type: object
+      required:
+        - insuredId
+        - scheduleId
+        - countryISO
+      properties:
+        insuredId:
+          type: string
+          pattern: '^\d{5}$'
+          description: 5-digit ID of the insured
+          example: '12345'
+        scheduleId:
+          type: number
+          format: int64
+          description: ID of the schedule slot
+          example: 100
+        countryISO:
+          type: string
+          enum:
+            - PE
+            - CL
+          description: Country ISO code (PE for Peru, CL for Chile)
+          example: PE
+    AppointmentStatus:
+      type: string
+      enum:
+        - pending
+        - completed
+        - failed
+      description: Status of the appointment
+    AppointmentResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique ID for the appointment
+        insuredId:
+          type: string
+          description: ID of the insured
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        message:
+          type: string
+          description: Human-readable message about the appointment
+      required:
+        - id
+        - insuredId
+        - status
+        - message
+    Appointment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique ID for the appointment
+        insuredId:
+          type: string
+          description: ID of the insured
+        scheduleId:
+          type: number
+          format: int64
+          description: ID of the schedule slot
+        countryISO:
+          type: string
+          enum:
+            - PE
+            - CL
+          description: Country ISO code
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+        scheduleDetails:
+          type: object
+          properties:
+            centerId:
+              type: number
+              description: ID of the medical center
+            specialtyId:
+              type: number
+              description: ID of the medical specialty
+            medicId:
+              type: number
+              description: ID of the medical professional
+            date:
+              type: string
+              format: date-time
+              description: Date and time of the appointment
+      required:
+        - id
+        - insuredId
+        - scheduleId
+        - countryISO
+        - status
+        - createdAt
+        - updatedAt
+    AppointmentsListResponse:
+      type: object
+      properties:
+        appointments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+      required:
+        - appointments
+    Error:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Error message
+      required:
+        - message
